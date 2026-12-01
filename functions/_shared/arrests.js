@@ -15,7 +15,7 @@ async function removeStoredPhoto(env, path) { if (!validPhotoPath(path)) return;
 // Fotos de prisões removidas ficam guardadas por PHOTO_RETENTION_DAYS (permitem restaurar um registro removido por engano) e depois são apagadas.
 async function purgeExpiredArrestPhotos(env) { const cutoff = new Date(Date.now() - PHOTO_RETENTION_DAYS * 86400000).toISOString(); const rows = await supabase(env, "/rest/v1/arrest_records?select=id,person_photo_path,inventory_photo_path&is_active=eq.false&removed_at=lt." + encodeURIComponent(cutoff) + "&or=(person_photo_path.neq.,inventory_photo_path.neq.)&order=removed_at.asc&limit=25", { method: "GET" }); for (const row of Array.isArray(rows) ? rows : []) { await Promise.all([removeStoredPhoto(env, row.person_photo_path), removeStoredPhoto(env, row.inventory_photo_path)]); await supabase(env, "/rest/v1/arrest_records?id=eq." + encodeURIComponent(row.id), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ person_photo_path: "", inventory_photo_path: "" }) }); } }
 export async function handleArrests(request, env) {
-  if (!["GET", "POST", "DELETE"].includes(request.method)) return json(405, { error: "Método não permitido." });
+  if (!["GET", "POST", "PATCH", "DELETE"].includes(request.method)) return json(405, { error: "Método não permitido." });
   if (request.method !== "GET") { const rejected = originError(request); if (rejected) return json(403, { error: rejected }); }
   try {
     const staff = await requireStaff(request, env);
@@ -42,6 +42,7 @@ export async function handleArrests(request, env) {
       return json(201, { row: await publicRow(env, rows[0]) });
     }
     const id = clean(input.id, 36); if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return json(400, { error: "Registro inválido." });
+    if (request.method === "PATCH") return json(200, { row: await attachArrestPhoto(env, id, clean(input.kind, 12), clean(input.photoPath, 60)) });
     const owner = await supabase(env, "/rest/v1/arrest_records?select=created_by&id=eq." + encodeURIComponent(id) + "&is_active=eq.true&limit=1", { method: "GET" });
     if (!Array.isArray(owner) || !owner.length) return json(404, { error: "Registro não encontrado ou já removido." });
     assertCanRemove(staff, owner[0].created_by);
@@ -51,15 +52,35 @@ export async function handleArrests(request, env) {
     return json(200, { ok: true });
   } catch (error) { const status = Number.isInteger(error.status) ? error.status : (/variáveis Supabase/.test(error.message || "") ? 503 : 500); return json(status, { error: publicMessage(error) }); }
 }
+// Confere se é mesmo uma imagem JPG/PNG/WebP de até 3 MB e guarda no bucket das prisões (site e bot do Discord).
+export const MAX_ARREST_PHOTO_BYTES = MAX_PHOTO_BYTES;
+export async function storeArrestPhoto(env, bytes, mime) {
+  const ext = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[mime];
+  if (!ext) throw Object.assign(new Error("Use uma imagem JPG, PNG ou WebP."), { status: 400 });
+  if (!bytes || bytes.length < 1 || bytes.length > MAX_PHOTO_BYTES) throw Object.assign(new Error("A foto deve ter no máximo 3 MB."), { status: 413 });
+  const valid = (mime === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) || (mime === "image/png" && bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) || (mime === "image/webp" && bytes.length >= 12 && String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP");
+  if (!valid) throw Object.assign(new Error("O arquivo não parece ser uma imagem válida."), { status: 400 });
+  const { base, headers } = config(env), path = crypto.randomUUID() + "." + ext; headers["Content-Type"] = mime; headers["cache-control"] = "private, max-age=3600"; headers["x-upsert"] = "false";
+  const response = await fetch(base + "/storage/v1/object/" + PHOTO_BUCKET + "/" + path, { method: "POST", headers, body: bytes }); if (!response.ok) { const problem = await response.json().catch(() => ({})); throw technical(response.status, "Não foi possível guardar a foto.", "storage: " + (problem.message || problem.error || "")); }
+  return path;
+}
+
+// Coloca uma foto num registro que ainda não tem essa foto (registro feito pelo Discord, por exemplo). Não substitui foto existente.
+export async function attachArrestPhoto(env, id, kind, path) {
+  const column = kind === "person" ? "person_photo_path" : kind === "inventory" ? "inventory_photo_path" : "";
+  if (!column) throw Object.assign(new Error("Escolha a foto do indivíduo ou do inventário."), { status: 400 });
+  if (!validPhotoPath(path)) throw Object.assign(new Error("Envie a foto antes de anexar."), { status: 400 });
+  const rows = await supabase(env, "/rest/v1/arrest_records?id=eq." + encodeURIComponent(id) + "&is_active=eq.true&" + column + "=eq.", { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ [column]: path }) });
+  if (!Array.isArray(rows) || !rows.length) throw Object.assign(new Error("Este registro já tem essa foto ou foi removido."), { status: 409 });
+  return publicRow(env, rows[0]);
+}
+
 export async function handleArrestPhoto(request, env) {
   if (request.method !== "POST") return json(405, { error: "Método não permitido." }); const rejected = originError(request); if (rejected) return json(403, { error: rejected });
   try {
     await checkArea(env, await requireStaff(request, env), "prisoes.registrar"); const declaredSize = Number(request.headers.get("content-length") || 0); if (declaredSize > MAX_PHOTO_BYTES + 65536) return json(413, { error: "A foto deve ter no máximo 3 MB após otimização." });
     const form = await request.formData(), file = form.get("photo"); if (!file || typeof file.arrayBuffer !== "function") return json(400, { error: "Escolha uma foto para anexar." }); if (file.size < 1 || file.size > MAX_PHOTO_BYTES) return json(413, { error: "A foto deve ter no máximo 3 MB." });
-    const mime = String(file.type || "").toLowerCase(), ext = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[mime]; if (!ext) return json(400, { error: "Use uma imagem JPG, PNG ou WebP." });
-    const bytes = new Uint8Array(await file.arrayBuffer()), valid = (mime === "image/jpeg" && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) || (mime === "image/png" && bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) || (mime === "image/webp" && bytes.length >= 12 && String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP"); if (!valid) return json(400, { error: "O arquivo não parece ser uma imagem válida." });
-    const { base, headers } = config(env), path = crypto.randomUUID() + "." + ext; headers["Content-Type"] = mime; headers["cache-control"] = "private, max-age=3600"; headers["x-upsert"] = "false";
-    const response = await fetch(base + "/storage/v1/object/" + PHOTO_BUCKET + "/" + path, { method: "POST", headers, body: bytes }); if (!response.ok) { const problem = await response.json().catch(() => ({})); throw technical(response.status, "Não foi possível guardar a foto.", "storage: " + (problem.message || problem.error || "")); }
+    const path = await storeArrestPhoto(env, new Uint8Array(await file.arrayBuffer()), String(file.type || "").toLowerCase());
     return json(201, { photoPath: path, photoUrl: await signedPhotoUrl(env, path) });
   } catch (error) { const status = Number.isInteger(error.status) ? error.status : (/variáveis Supabase/.test(error.message || "") ? 503 : 500); return json(status, { error: publicMessage(error) }); }
 }

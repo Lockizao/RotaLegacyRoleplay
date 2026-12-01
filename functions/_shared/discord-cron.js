@@ -22,6 +22,8 @@ export async function handleDiscordCron(request, env) {
   const result = {};
   try { const commands = await ensureCommands(env); if (commands.changed || !commands.registered) result.commands = commands; } catch (error) { result.commandsError = error.message; }
   try { result.sync = await syncGuild(env); } catch (error) { result.syncError = error.message; }
+  // Fotos de /apreensao cujo formulário nunca foi enviado.
+  await db(env, "rota_discord_pending?created_at=lt." + encodeURIComponent(new Date(Date.now() - 86400000).toISOString()), "DELETE", undefined, "return=minimal").catch(() => {});
   try {
     const now = brasilia(new Date());
     const previous = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));

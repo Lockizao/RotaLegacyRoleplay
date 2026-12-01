@@ -51,6 +51,19 @@ create table if not exists public.rota_login_handoff (
 );
 create index if not exists rota_login_handoff_expires_idx on public.rota_login_handoff (expires_at);
 
+-- Fotos do /apreensao: endereço das duas fotos anexadas ao comando, até o formulário ser enviado (apagado em seguida;
+-- sobras de comandos abandonados saem na rotina de 10 minutos depois de 1 dia).
+create table if not exists public.rota_discord_pending (
+  id text primary key check (id ~ '^[0-9]{5,25}$'),
+  discord_id text not null check (discord_id ~ '^[0-9]{5,25}$'),
+  person jsonb not null default '{}',
+  inventory jsonb not null default '{}',
+  created_at timestamptz not null default now()
+);
+alter table public.rota_discord_pending enable row level security;
+revoke all on public.rota_discord_pending from public, anon, authenticated;
+grant all on public.rota_discord_pending to service_role;
+
 -- Histórico: ações vindas do Discord.
 alter table public.rota_tag_log drop constraint if exists rota_tag_log_action_check;
 alter table public.rota_tag_log add constraint rota_tag_log_action_check check (action in (
