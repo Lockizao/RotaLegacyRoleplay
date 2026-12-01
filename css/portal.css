@@ -1336,3 +1336,34 @@ body:has(#nav.open) .team-tab{display:none}
 .discord-link-box{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border:1px solid var(--friso);border-radius:var(--r-s);background:var(--asfalto);color:var(--texto)}
 .discord-link-box span{display:flex;gap:8px;align-items:center}
 .discord-link-box .discord-mark{color:#8b95f7}
+
+/* ---------- bate-ponto ---------- */
+.ponto-duty,.ponto-log{list-style:none;margin:0;padding:0 8px 8px}
+.ponto-duty li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;padding:12px 16px;border-top:1px solid var(--friso)}
+.ponto-duty li:first-child,.ponto-log li:first-child{border-top:0}
+.ponto-meta{display:grid;justify-items:end;gap:2px;text-align:right}
+.ponto-meta small{color:var(--nevoa);font-size:13px;font-variant-numeric:tabular-nums}
+.ponto-badge{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--radio);font-variant-numeric:tabular-nums}
+.ponto-badge::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.ponto-badge.is-paused{color:var(--pendente)}
+.ponto-week td{vertical-align:middle;font-variant-numeric:tabular-nums}
+.ponto-log li{display:grid;grid-template-columns:104px minmax(0,1fr);gap:2px 14px;align-items:center;padding:10px 16px;border-top:1px solid var(--friso)}
+.ponto-log time{grid-row:span 2;color:var(--nevoa);font-size:13px;font-variant-numeric:tabular-nums}
+.ponto-what{grid-column:2;font-size:14px;color:var(--texto)}
+.ponto-log li.is-inicio .ponto-what{color:var(--radio)}
+.ponto-log li.is-pausa .ponto-what,.ponto-log li.is-retorno .ponto-what{color:var(--pendente)}
+.ponto-log li.is-absence .ponto-what{color:var(--sirene-texto)}
+.team-ponto{display:block;margin-bottom:2px}
+.team-ponto small{margin-left:8px;color:var(--nevoa);font-size:12px;font-variant-numeric:tabular-nums}
+@media (max-width:760px){
+  .roster-table.ponto-week td:nth-child(1)::before{content:"Posição"}
+  .roster-table.ponto-week td:nth-child(2)::before{content:"Integrante"}
+  .roster-table.ponto-week td:nth-child(3)::before{content:"Horas"}
+  .roster-table.ponto-week td:nth-child(4)::before{content:"Pontos fechados"}
+}
+@media (max-width:600px){
+  .ponto-meta{justify-items:start;text-align:left}
+  .ponto-log li{grid-template-columns:minmax(0,1fr)}
+  .ponto-log time{grid-row:auto}
+  .ponto-what{grid-column:1}
+}

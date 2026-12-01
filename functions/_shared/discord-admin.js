@@ -1,9 +1,11 @@
-// Aba Discord da administração: mapa cargo → patente/tag/visitante, canal do relatório e sincronização manual.
+// Aba Discord da administração: mapa cargo → patente/tag/visitante, canais (relatório, /apreensao,
+// logs do bate-ponto) e sincronização manual.
 import { clean, fail, json, originError, publicMessage } from "./http.js";
 import { requireStaff } from "./auth.js";
 import { RANKS } from "./permissions.js";
 import { db } from "./police-access.js";
 import { discordApi, discordConfigured, ensureCommands, syncGuild } from "./discord.js";
+import { ingestPonto } from "./ponto.js";
 
 const MAX_BODY = 4000;
 
@@ -23,11 +25,14 @@ function channelList(channels) {
   }).map(({ order, ...c }) => c);
 }
 
-// Configurações; sem a coluna do canal do /apreensao (SQL ainda não rodado), lê o resto mesmo assim.
+// Configurações; colunas que dependem de um SQL ainda não rodado (canal do /apreensao, ponto.sql) ficam de fora.
 async function readSettings(env) {
   const base = "rota_discord_settings?id=eq.1&select=report_channel_id,last_sync_at,last_sync_result";
-  const rows = await db(env, base + ",apreensao_channel_id", "GET").catch(() => db(env, base, "GET").catch(() => []));
-  return (rows && rows[0]) || {};
+  for (const extra of [",apreensao_channel_id,ponto_channel_id,ponto_last_run", ",apreensao_channel_id", ""]) {
+    const rows = await db(env, base + extra, "GET").catch(() => null);
+    if (rows) return rows[0] || {};
+  }
+  return {};
 }
 
 async function overview(env) {
@@ -50,7 +55,7 @@ async function overview(env) {
     mapping = mapping.filter((m) => roleIds.has(m.role_id));
   }
   const current = settings;
-  for (const column of ["report_channel_id", "apreensao_channel_id"]) {
+  for (const column of ["report_channel_id", "apreensao_channel_id", "ponto_channel_id"]) {
     if (!current[column] || (channels || []).some((c) => c.id === current[column])) continue;
     await db(env, "rota_discord_settings?id=eq.1", "PATCH", { [column]: "" }, "return=minimal").catch(() => {});
     current[column] = "";
@@ -66,6 +71,7 @@ async function overview(env) {
     mapping: mapping || [],
     settings: current,
     apreensaoChannelReady: "apreensao_channel_id" in current,
+    pontoReady: "ponto_channel_id" in current,
     linkedAccounts: (linked || []).length,
     ranks: RANKS,
     tags: tags || []
@@ -104,16 +110,20 @@ export async function handleDiscordAdmin(request, env) {
       return json(200, { ok: true });
     }
     if (input.action === "settings-save") {
-      // Canal do relatório (/relatorio e relatório mensal) e canal do /apreensao; vazio = qualquer canal.
+      // Canal do relatório (/relatorio e relatório mensal) e canal do /apreensao (vazio = qualquer canal);
+      // canal de logs do bate-ponto (vazio = desligado).
       const patch = {};
-      for (const [key, column] of [["reportChannelId", "report_channel_id"], ["apreensaoChannelId", "apreensao_channel_id"]]) {
+      for (const [key, column] of [["reportChannelId", "report_channel_id"], ["apreensaoChannelId", "apreensao_channel_id"], ["pontoChannelId", "ponto_channel_id"]]) {
         if (input[key] === undefined) continue;
         const channel = clean(input[key], 25);
         if (channel && !/^[0-9]{5,25}$/.test(channel)) throw fail(400, "Canal inválido.");
         patch[column] = channel;
       }
       if (!Object.keys(patch).length) throw fail(400, "Escolha um canal.");
+      // Canal de logs novo: recomeça a leitura (busca os últimos dias) e já lê na hora.
+      if ("ponto_channel_id" in patch) Object.assign(patch, { ponto_last_message_id: "", ponto_last_run: {} });
       await db(env, "rota_discord_settings?id=eq.1", "PATCH", { ...patch, updated_by: actorName, updated_at: new Date().toISOString() }, "return=minimal");
+      if (patch.ponto_channel_id) return json(200, { ok: true, ponto: await ingestPonto(env) });
       return json(200, { ok: true });
     }
     if (input.action === "sync") return json(200, await syncGuild(env));

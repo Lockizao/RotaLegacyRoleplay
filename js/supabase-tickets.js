@@ -406,6 +406,7 @@
     return responseData(response);
   }
   async function discordAdmin(action, values) { return protectedRequest("/api/discord/admin", "POST", Object.assign({ action: action }, values || {})); }
+  async function ponto() { return protectedRequest("/api/ponto", "GET"); }
   async function removeAvatar(userId, reason) { return protectedRequest("/api/avatar", "DELETE", { userId: userId, reason: reason || "" }); }
   async function protectedRequest(endpoint, method, payload) {
     if (!isAdmin()) await freshToken();
@@ -514,6 +515,7 @@
     uploadAvatar: uploadAvatar,
     removeAvatar: removeAvatar,
     discordAdmin: discordAdmin,
+    ponto: ponto,
     discordHandoff: discordHandoff,
     discordLinkUrl: discordLinkUrl,
     setPassword: setPassword,

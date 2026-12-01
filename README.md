@@ -50,6 +50,12 @@ A pasta `dist/` é gerada pelo build e não fica no repositório (está no `.git
    - Agendamento: a pasta `worker-cron/` é um Worker com cron a cada 10 minutos (`npx wrangler deploy` dentro dela e `npx wrangler secret put ROTA_CRON_SECRET` com o mesmo valor do Pages).
    - O apelido no servidor deve seguir `[SIGLA] Nome [ID]`; os cargos são mapeados para patentes e tags em Administração → Discord. Como o Discord manda, só o comando deve poder gerenciar cargos e apelidos no servidor.
 
+   Para o **bate-ponto** (página Bate-ponto com quem está em serviço, horas da semana e registros; tempo de serviço no painel de equipe para integrantes), execute `supabase/ponto.sql` depois do `discord.sql`. O portal lê o canal de logs do bot de ponto do Discord (ex.: Nyox Bate-Ponto), que publica cada início, pausa, retorno e fechamento com a menção ao usuário e o tempo de serviço:
+   - No Discord, dê ao cargo do bot **Ver canal** e **Ler histórico de mensagens** no canal de logs do ponto e ligue **Message Content Intent** no portal de desenvolvedor (Bot → Privileged Gateway Intents). Sem isso, as mensagens do outro bot chegam vazias.
+   - Na aba Discord, escolha o **Canal de logs do bate-ponto**: o portal busca os últimos 8 dias na hora e depois lê o canal a cada minuto.
+   - O Worker de agendamento (`worker-cron/`) tem um segundo cron, a cada minuto, que chama `/api/discord/ponto`; publique de novo com `npx wrangler deploy` dentro da pasta.
+   - As horas da semana contam de segunda-feira 00:00 (horário de Brasília) e usam o tempo informado pelo bot de ponto em cada fechamento. Um ponto aberto há mais de 24 horas sem fechamento não conta como em serviço.
+
    Para que **ficha Inativa e conta removida percam o acesso também no banco**, execute `supabase/manutencao.sql` depois do `discord.sql`. Com a ficha do efetivo Inativa, a conta passa a ver só o portal público até o comando reativar a ficha.
 
    Para **Comunicados** e **Editais**, execute `supabase/public-content.sql`. A administração publica e remove os dois pelo **Painel policial** (botões "Publicar comunicado" e "Publicar edital"), sem precisar editar o código. As inscrições só são aceitas para editais publicados e dentro do período de inscrição.

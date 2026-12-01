@@ -1,9 +1,10 @@
-// Rotina automática (chamada pelo Worker de agendamento a cada 10 minutos, com a chave ROTA_CRON_SECRET):
+// Rotinas automáticas (chamadas pelo Worker de agendamento, com a chave ROTA_CRON_SECRET). A cada 10 minutos:
 // sincroniza o servidor do Discord e, no dia 1º (horário de Brasília), publica o relatório do mês anterior.
 import { json } from "./http.js";
 import { db } from "./police-access.js";
 import { discordConfigured, ensureCommands, syncGuild } from "./discord.js";
 import { buildReport, postReport } from "./discord-bot.js";
+import { ingestPonto } from "./ponto.js";
 
 const encoder = new TextEncoder();
 function sameSecret(a, b) {
@@ -34,4 +35,13 @@ export async function handleDiscordCron(request, env) {
     }
   } catch (error) { result.reportError = error.message; }
   return json(200, result);
+}
+
+// Bate-ponto (chamada pelo Worker a cada minuto): lê as mensagens novas do canal de logs do ponto.
+export async function handlePontoCron(request, env) {
+  if (request.method !== "POST") return json(405, { error: "Método não permitido." });
+  if (!sameSecret(request.headers.get("x-rota-cron"), env.ROTA_CRON_SECRET)) return json(401, { error: "Não autorizado." });
+  if (!discordConfigured(env)) return json(503, { error: "Discord não configurado." });
+  try { return json(200, await ingestPonto(env)); }
+  catch (error) { return json(200, { error: error.message }); }
 }
