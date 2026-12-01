@@ -4,6 +4,8 @@
 alter table public.rota_discord_settings add column if not exists ponto_channel_id text not null default '';
 alter table public.rota_discord_settings add column if not exists ponto_last_message_id text not null default '';
 alter table public.rota_discord_settings add column if not exists ponto_last_run jsonb not null default '{}';
+-- ROTA AO VIVO: canal de voz (VTR) atual de quem está em serviço, atualizado a cada minuto.
+alter table public.rota_discord_settings add column if not exists ponto_live jsonb not null default '{}';
 
 create table if not exists public.rota_ponto_events (
   message_id text primary key check (message_id ~ '^[0-9]{5,25}$'),

@@ -172,7 +172,7 @@ export function computePonto(events, now, start) {
 }
 
 // Quem é a pessoa no portal: a conta ligada a esse Discord; sem conta ligada, o apelido do log.
-async function whoIs(env, discordIds, people) {
+export async function whoIs(env, discordIds, people) {
   const ids = [...new Set(discordIds)].filter((id) => /^[0-9]{5,25}$/.test(id));
   const accounts = ids.length ? await db(env, "police_users?select=user_id,display_name,role,roster_id,login_id,photo_url,discord_id&removed_at=is.null&discord_id=in.(" + ids.join(",") + ")", "GET").catch(() => []) : [];
   const identities = await identitiesFor(env, accounts || []);
@@ -180,10 +180,48 @@ async function whoIs(env, discordIds, people) {
   for (const a of accounts || []) { const id = identities[a.user_id]; if (id) out[a.discord_id] = { label: id.label, name: id.name, rank: id.rank, loginId: id.loginId, photoUrl: id.photoUrl, nameColor: id.nameColor, linked: true }; }
   for (const id of ids) {
     if (out[id]) continue;
-    const nick = parseNick(String((people[id] && people[id].authorName) || "").normalize("NFKC"));
-    out[id] = { label: "Discord", name: nick.name || "Integrante", rank: "", loginId: nick.loginId, photoUrl: "", nameColor: "", linked: false };
+    const raw = String((people[id] && people[id].authorName) || "").normalize("NFKC"), nick = parseNick(raw);
+    const tag = (raw.match(/^\s*\[([^\]]{1,24})\]/) || [])[1]; // sigla do apelido: "[RCT] Dhon [29507]" → RCT
+    out[id] = { label: tag ? clean(tag, 24) : "ROTA", name: nick.name || "Integrante", rank: "", loginId: nick.loginId, photoUrl: "", nameColor: "", linked: false };
   }
   return out;
+}
+
+// Registros recentes + quem está em serviço e horas da semana (página Bate-ponto, ROTA AO VIVO e rotina da VTR).
+// Sem o ponto.sql rodado, devolve null.
+export async function pontoState(env) {
+  const now = Date.now(), start = weekStart(now), since = new Date(Math.min(start, now - READ_DAYS * 86400000)).toISOString();
+  const [settings, events] = await Promise.all([
+    db(env, "rota_discord_settings?select=ponto_channel_id,ponto_last_run&id=eq.1", "GET").then((r) => r[0] || {}).catch(() => null),
+    db(env, "rota_ponto_events?select=message_id,discord_id,author_name,action,action_text,absence,duration_seconds,voice_channel_name,happened_at&happened_at=gte." + encodeURIComponent(since) + "&order=happened_at.asc,message_id.asc&limit=10000", "GET").catch(() => null)
+  ]);
+  if (!settings || !events) return null;
+  return { now, start, settings, events, ...computePonto(events, now, start) };
+}
+
+// VTR ao vivo (a cada minuto): em que canal de voz cada integrante em serviço está agora.
+// Fica em rota_discord_settings.ponto_live; sem acesso aos canais de voz, o portal usa o canal do início do ponto.
+export async function refreshPontoLive(env, state) {
+  const ps = state || await pontoState(env);
+  if (!ps || !ps.settings.ponto_channel_id) return { skipped: "bate-ponto desligado" };
+  const live = { at: new Date().toISOString(), vtr: {}, error: "" };
+  for (const person of ps.onDuty.slice(0, 40)) {
+    try {
+      const voice = await discordApi(env, "/guilds/" + env.DISCORD_GUILD_ID + "/voice-states/" + person.discordId);
+      if (voice && voice.channel_id) live.vtr[person.discordId] = String(voice.channel_id);
+    } catch (error) {
+      if (error.status === 404) continue; // não está em canal de voz
+      live.error = error.discordCode === 50001 || error.discordCode === 50013 ? "o bot não consegue ver os canais de voz" : publicMessage(error);
+      break;
+    }
+  }
+  if (Object.keys(live.vtr).length) {
+    const channels = await discordApi(env, "/guilds/" + env.DISCORD_GUILD_ID + "/channels").catch(() => []);
+    const names = Object.fromEntries((channels || []).map((c) => [String(c.id), c.name]));
+    for (const id of Object.keys(live.vtr)) live.vtr[id] = clean(plain(names[live.vtr[id]] || ""), 100);
+  }
+  await db(env, "rota_discord_settings?id=eq.1", "PATCH", { ponto_live: live }, "return=minimal");
+  return { vtr: Object.keys(live.vtr).length, error: live.error };
 }
 
 // GET /api/ponto: para os integrantes (e a administração).
@@ -191,20 +229,16 @@ export async function handlePonto(request, env) {
   if (request.method !== "GET") return json(405, { error: "Método não permitido." });
   try {
     await requireStaff(request, env);
-    const now = Date.now(), start = weekStart(now), since = new Date(Math.min(start, now - READ_DAYS * 86400000)).toISOString();
-    const [settings, events] = await Promise.all([
-      db(env, "rota_discord_settings?select=ponto_channel_id,ponto_last_run&id=eq.1", "GET").then((r) => r[0] || {}).catch(() => null),
-      db(env, "rota_ponto_events?select=message_id,discord_id,author_name,action,action_text,absence,duration_seconds,voice_channel_name,happened_at&happened_at=gte." + encodeURIComponent(since) + "&order=happened_at.asc,message_id.asc&limit=10000", "GET").catch(() => null)
-    ]);
-    if (!settings || !events) return json(200, { ready: false, configured: false, onDuty: [], week: [], log: [] });
-    const state = computePonto(events, now, start);
+    const ps = await pontoState(env);
+    if (!ps) return json(200, { ready: false, configured: false, onDuty: [], week: [], log: [] });
+    const { now, start, settings, events } = ps;
     const log = events.slice(-LOG_SIZE).reverse();
-    const who = await whoIs(env, state.onDuty.map((x) => x.discordId).concat(state.week.map((x) => x.discordId), log.map((x) => x.discord_id)), state.people);
+    const who = await whoIs(env, ps.onDuty.map((x) => x.discordId).concat(ps.week.map((x) => x.discordId), log.map((x) => x.discord_id)), ps.people);
     return json(200, {
       ready: true, configured: !!settings.ponto_channel_id, lastRun: settings.ponto_last_run || {},
       serverTime: new Date(now).toISOString(), weekStart: new Date(start).toISOString(),
-      onDuty: state.onDuty.map((x) => ({ ...x, who: who[x.discordId] })),
-      week: state.week.map((x) => ({ ...x, who: who[x.discordId] })),
+      onDuty: ps.onDuty.map((x) => ({ ...x, who: who[x.discordId] })),
+      week: ps.week.map((x) => ({ ...x, who: who[x.discordId] })),
       log: log.map((e) => ({ at: e.happened_at, action: e.action, text: e.action_text, absence: e.absence, seconds: e.duration_seconds, voice: e.voice_channel_name, who: who[e.discord_id] }))
     });
   } catch (error) {

@@ -6,6 +6,16 @@ import { identitiesFor } from "./identity.js";
 
 export const ONLINE_MS = 150 * 1000; // visto nos últimos 2min30s = online
 
+// Integrantes online agora (mesma regra da lista Equipe), da patente mais alta para a mais baixa. Usado no ROTA AO VIVO.
+export async function onlineMembers(env) {
+  const since = new Date(Date.now() - ONLINE_MS).toISOString();
+  const people = await supabase(env, "/rest/v1/police_users?select=user_id,display_name,role,roster_id,login_id,photo_url,last_seen_at&enabled=eq.true&removed_at=is.null&last_seen_at=gte." + encodeURIComponent(since) + "&limit=300", { method: "GET" });
+  const who = await identitiesFor(env, people || []);
+  return (people || []).map((p) => who[p.user_id]).filter((id) => id && id.member)
+    .map((id) => ({ label: id.label, name: id.name, rank: id.rank, loginId: id.loginId, photoUrl: id.photoUrl, nameColor: id.nameColor }))
+    .sort((a, b) => (rankLevel(b.rank) - rankLevel(a.rank)) || a.name.localeCompare(b.name, "pt-BR"));
+}
+
 export async function handleTeam(request, env) {
   if (request.method !== "GET") return json(405, { error: "Método não permitido." });
   try {
