@@ -7,6 +7,22 @@ import { discordApi, discordConfigured, ensureCommands, syncGuild } from "./disc
 
 const MAX_BODY = 4000;
 
+// Canais na ordem da barra lateral do Discord: sem categoria primeiro, depois cada categoria;
+// dentro dela, texto/anúncios/fórum antes de voz. "kind" diz onde o bot consegue publicar direto.
+const CHANNEL_KINDS = { 0: "texto", 5: "anuncios", 15: "forum", 16: "forum", 2: "voz", 13: "voz" };
+function channelList(channels) {
+  const all = channels || [], categories = {};
+  for (const c of all) if (c.type === 4) categories[c.id] = c;
+  return all.filter((c) => CHANNEL_KINDS[c.type]).map((c) => {
+    const category = categories[c.parent_id];
+    return { id: c.id, name: c.name, kind: CHANNEL_KINDS[c.type], category: category ? category.name : "",
+      order: [category ? category.position + 1 : 0, CHANNEL_KINDS[c.type] === "voz" ? 1 : 0, c.position || 0, c.id] };
+  }).sort((a, b) => {
+    for (let i = 0; i < 3; i++) if (a.order[i] !== b.order[i]) return a.order[i] - b.order[i];
+    return a.order[3] < b.order[3] ? -1 : 1;
+  }).map(({ order, ...c }) => c);
+}
+
 // Configurações; sem a coluna do canal do /apreensao (SQL ainda não rodado), lê o resto mesmo assim.
 async function readSettings(env) {
   const base = "rota_discord_settings?id=eq.1&select=report_channel_id,last_sync_at,last_sync_result";
@@ -46,7 +62,7 @@ async function overview(env) {
     botRolePosition: me ? me.position : null,
     roles: (roles || []).filter((r) => r.name !== "@everyone" && !r.managed).sort((a, b) => b.position - a.position)
       .map((r) => ({ id: r.id, name: r.name, color: r.color ? "#" + r.color.toString(16).padStart(6, "0") : "", position: r.position, belowBot: me ? r.position < me.position : false })),
-    channels: (channels || []).filter((c) => c.type === 0 || c.type === 5).sort((a, b) => a.position - b.position).map((c) => ({ id: c.id, name: c.name })),
+    channels: channelList(channels),
     mapping: mapping || [],
     settings: current,
     apreensaoChannelReady: "apreensao_channel_id" in current,

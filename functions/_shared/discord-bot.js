@@ -41,11 +41,13 @@ async function actorFromDiscord(env, discordId) {
   return { actor: { id: member.user_id, role: "policial", name: member.display_name || "", loginId: member.login_id || "", rank, level: rankLevel(rank), permissions: [...new Set(tags.flatMap((t) => t.permissions).concat(direct))] } };
 }
 // Cada comando só funciona no canal escolhido na aba Discord do site (sem canal escolhido, em qualquer um).
-async function wrongChannel(env, command, channelId) {
+// Num post de fórum ou num tópico, vale o canal "pai" (o fórum ou o canal do tópico).
+async function wrongChannel(env, command, channel) {
   if (command !== "apreensao" && command !== "relatorio") return "";
   const rows = await db(env, "rota_discord_settings?select=report_channel_id,apreensao_channel_id&id=eq.1", "GET").catch(() => []);
   const settings = rows[0] || {}, required = command === "apreensao" ? settings.apreensao_channel_id : settings.report_channel_id;
-  return required && required !== channelId ? "O /" + command + " só funciona no canal <#" + required + ">." : "";
+  if (!required || required === channel.id || (channel.parentId && required === channel.parentId)) return "";
+  return "O /" + command + " só funciona no canal <#" + required + ">.";
 }
 async function allowed(env, actor, area) { try { await checkArea(env, actor, area); return null; } catch (error) { return publicMessage(error); } }
 
@@ -143,7 +145,7 @@ export async function handleInteractions(request, env) {
   try {
     const name = interaction.data && (interaction.data.name || interaction.data.custom_id || "");
     if (interaction.type === 2) {
-      const wrong = await wrongChannel(env, name, interaction.channel_id);
+      const wrong = await wrongChannel(env, name, { id: interaction.channel_id, parentId: interaction.channel && interaction.channel.parent_id });
       if (wrong) return message(wrong);
     }
     const who = await actorFromDiscord(env, discordId);
