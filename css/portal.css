@@ -1367,3 +1367,12 @@ body:has(#nav.open) .team-tab{display:none}
   .ponto-log time{grid-row:auto}
   .ponto-what{grid-column:1}
 }
+
+/* ---------- anexar foto num registro de prisão sem foto ---------- */
+.arrest-photo-empty{gap:10px;align-content:center;text-align:center;padding:12px}
+.arrest-photo-empty .arrest-photo-add{position:relative;display:inline-flex;flex-direction:row;align-items:center;gap:8px;min-height:40px;padding:8px 14px;border:1px solid var(--friso-forte);border-radius:var(--r-s);background:var(--lataria);color:var(--faixa);font-size:14px;font-weight:600;cursor:pointer}
+.arrest-photo-add:hover{border-color:var(--demarcacao)}
+.arrest-photo-add:focus-within{outline:2px solid var(--demarcacao);outline-offset:2px}
+.arrest-photo-add input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.arrest-photo-add .icon{width:18px;height:18px}
+.arrest-photo-add.is-busy{opacity:.7;pointer-events:none}

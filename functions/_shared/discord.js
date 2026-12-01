@@ -30,17 +30,24 @@ export async function discordApi(env, path, init) {
 
 // Comandos de barra do bot, registrados no servidor de DISCORD_GUILD_ID.
 export const BOT_COMMANDS = [
-  { name: "apreensao", description: "Registrar uma apreensão no Portal ROTA", type: 1, dm_permission: false },
+  { name: "apreensao", description: "Registrar uma apreensão no Portal ROTA", type: 1, dm_permission: false,
+    options: [{ type: 11, name: "foto_individuo", description: "Foto do indivíduo preso", required: true },
+      { type: 11, name: "foto_inventario", description: "Foto do inventário apreendido", required: true }] },
   { name: "relatorio", description: "Relatório de apreensões do mês", type: 1, dm_permission: false,
     options: [{ type: 3, name: "mes", description: "Mês no formato AAAA-MM (padrão: mês atual)", required: false, max_length: 7 }] }
 ];
 
-// Registra os comandos se faltarem no servidor atual (ao trocar de servidor, isso acontece sozinho).
+// Nome e opções de cada comando: se mudarem no código, o registro no Discord é atualizado.
+function commandsSignature(list) {
+  return JSON.stringify((list || []).filter((c) => BOT_COMMANDS.some((b) => b.name === c.name))
+    .map((c) => [c.name, (c.options || []).map((o) => [o.type, o.name, !!o.required])]).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+}
+
+// Registra os comandos se faltarem ou estiverem desatualizados no servidor atual (ao trocar de servidor, isso acontece sozinho).
 export async function ensureCommands(env) {
   if (!/^[0-9]{5,25}$/.test(String(env.DISCORD_APPLICATION_ID || ""))) return { registered: false, error: "Configure DISCORD_APPLICATION_ID na hospedagem." };
   const path = "/applications/" + env.DISCORD_APPLICATION_ID + "/guilds/" + env.DISCORD_GUILD_ID + "/commands";
-  const names = new Set(((await discordApi(env, path)) || []).map((c) => c.name));
-  if (BOT_COMMANDS.every((c) => names.has(c.name))) return { registered: true, changed: false };
+  if (commandsSignature(await discordApi(env, path)) === commandsSignature(BOT_COMMANDS)) return { registered: true, changed: false };
   await discordApi(env, path, { method: "PUT", body: JSON.stringify(BOT_COMMANDS) });
   return { registered: true, changed: true };
 }

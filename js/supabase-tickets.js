@@ -469,6 +469,7 @@
     return body;
   }
   async function removeArrest(id) { return protectedRequest("/api/arrests", "DELETE", { id: id }); }
+  async function attachArrestPhoto(id, kind, photoPath) { return protectedRequest("/api/arrests", "PATCH", { id: id, kind: kind, photoPath: photoPath }); }
   async function listBoard(kind) { var result = await protectedRequest("/api/board?kind=" + encodeURIComponent(kind), "GET"); return result.rows || []; }
   async function createBoardEntry(record) { return protectedRequest("/api/board", "POST", record); }
   async function updateBoardStatus(id, status) { return protectedRequest("/api/board", "PATCH", { id: id, status: status }); }
@@ -545,6 +546,7 @@
     notifyArrest: notifyArrest,
     uploadArrestPhoto: uploadArrestPhoto,
     removeArrest: removeArrest,
+    attachArrestPhoto: attachArrestPhoto,
     listBoard: listBoard,
     createBoardEntry: createBoardEntry,
     updateBoardStatus: updateBoardStatus,
