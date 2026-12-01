@@ -68,7 +68,9 @@ async function patrol(env, now) {
       .sort((a, b) => (b.onDuty - a.onDuty) || String(a.who.name).localeCompare(String(b.who.name), "pt-BR")) };
   });
   const active = units.filter((u) => u.kind !== "aguardando");
-  return { configured: true, units: active, waiting: units.filter((u) => u.kind === "aguardando").flatMap((u) => u.members), officers: active.reduce((n, u) => n + u.members.length, 0) };
+  // updatedAt/voiceFresh/voiceNote: quando os canais de voz foram lidos pela última vez (diagnóstico).
+  return { configured: true, units: active, waiting: units.filter((u) => u.kind === "aguardando").flatMap((u) => u.members), officers: active.reduce((n, u) => n + u.members.length, 0),
+    updatedAt: (live && live.at) || null, voiceFresh: fresh, voiceNote: (live && live.error) || "" };
 }
 
 async function news(env, now) {
