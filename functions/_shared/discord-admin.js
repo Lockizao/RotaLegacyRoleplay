@@ -7,6 +7,13 @@ import { discordApi, discordConfigured, ensureCommands, syncGuild } from "./disc
 
 const MAX_BODY = 4000;
 
+// Configurações; sem a coluna do canal do /apreensao (SQL ainda não rodado), lê o resto mesmo assim.
+async function readSettings(env) {
+  const base = "rota_discord_settings?id=eq.1&select=report_channel_id,last_sync_at,last_sync_result";
+  const rows = await db(env, base + ",apreensao_channel_id", "GET").catch(() => db(env, base, "GET").catch(() => []));
+  return (rows && rows[0]) || {};
+}
+
 async function overview(env) {
   const guildId = env.DISCORD_GUILD_ID;
   let [guild, roles, channels, mapping, settings, linked, tags] = await Promise.all([
@@ -14,7 +21,7 @@ async function overview(env) {
     discordApi(env, "/guilds/" + guildId + "/roles"),
     discordApi(env, "/guilds/" + guildId + "/channels"),
     db(env, "rota_discord_roles?select=role_id,role_name,kind,value", "GET").catch(() => []),
-    db(env, "rota_discord_settings?select=report_channel_id,last_sync_at,last_sync_result&id=eq.1", "GET").catch(() => []),
+    readSettings(env),
     db(env, "police_users?select=user_id&discord_id=not.is.null&removed_at=is.null", "GET").catch(() => []),
     db(env, "rota_tags?select=id,name&order=name.asc", "GET").catch(() => [])
   ]);
@@ -26,10 +33,11 @@ async function overview(env) {
     await db(env, "rota_discord_roles?role_id=in.(" + stale.join(",") + ")", "DELETE", undefined, "return=minimal").catch(() => {});
     mapping = mapping.filter((m) => roleIds.has(m.role_id));
   }
-  const current = (settings && settings[0]) || {};
-  if (current.report_channel_id && !(channels || []).some((c) => c.id === current.report_channel_id)) {
-    await db(env, "rota_discord_settings?id=eq.1", "PATCH", { report_channel_id: "" }, "return=minimal").catch(() => {});
-    current.report_channel_id = "";
+  const current = settings;
+  for (const column of ["report_channel_id", "apreensao_channel_id"]) {
+    if (!current[column] || (channels || []).some((c) => c.id === current[column])) continue;
+    await db(env, "rota_discord_settings?id=eq.1", "PATCH", { [column]: "" }, "return=minimal").catch(() => {});
+    current[column] = "";
   }
   const commands = await ensureCommands(env).catch((error) => ({ registered: false, error: publicMessage(error) }));
   return {
@@ -41,6 +49,7 @@ async function overview(env) {
     channels: (channels || []).filter((c) => c.type === 0 || c.type === 5).sort((a, b) => a.position - b.position).map((c) => ({ id: c.id, name: c.name })),
     mapping: mapping || [],
     settings: current,
+    apreensaoChannelReady: "apreensao_channel_id" in current,
     linkedAccounts: (linked || []).length,
     ranks: RANKS,
     tags: tags || []
@@ -79,9 +88,16 @@ export async function handleDiscordAdmin(request, env) {
       return json(200, { ok: true });
     }
     if (input.action === "settings-save") {
-      const channel = clean(input.reportChannelId, 25);
-      if (channel && !/^[0-9]{5,25}$/.test(channel)) throw fail(400, "Canal inválido.");
-      await db(env, "rota_discord_settings?id=eq.1", "PATCH", { report_channel_id: channel, updated_by: actorName, updated_at: new Date().toISOString() }, "return=minimal");
+      // Canal do relatório (/relatorio e relatório mensal) e canal do /apreensao; vazio = qualquer canal.
+      const patch = {};
+      for (const [key, column] of [["reportChannelId", "report_channel_id"], ["apreensaoChannelId", "apreensao_channel_id"]]) {
+        if (input[key] === undefined) continue;
+        const channel = clean(input[key], 25);
+        if (channel && !/^[0-9]{5,25}$/.test(channel)) throw fail(400, "Canal inválido.");
+        patch[column] = channel;
+      }
+      if (!Object.keys(patch).length) throw fail(400, "Escolha um canal.");
+      await db(env, "rota_discord_settings?id=eq.1", "PATCH", { ...patch, updated_by: actorName, updated_at: new Date().toISOString() }, "return=minimal");
       return json(200, { ok: true });
     }
     if (input.action === "sync") return json(200, await syncGuild(env));
