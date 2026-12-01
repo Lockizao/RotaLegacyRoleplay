@@ -3,13 +3,13 @@ import { clean, fail, json, originError, publicMessage } from "./http.js";
 import { requireStaff } from "./auth.js";
 import { RANKS } from "./permissions.js";
 import { db } from "./police-access.js";
-import { discordApi, discordConfigured, syncGuild } from "./discord.js";
+import { discordApi, discordConfigured, ensureCommands, syncGuild } from "./discord.js";
 
 const MAX_BODY = 4000;
 
 async function overview(env) {
   const guildId = env.DISCORD_GUILD_ID;
-  const [guild, roles, channels, mapping, settings, linked, tags] = await Promise.all([
+  let [guild, roles, channels, mapping, settings, linked, tags] = await Promise.all([
     discordApi(env, "/guilds/" + guildId),
     discordApi(env, "/guilds/" + guildId + "/roles"),
     discordApi(env, "/guilds/" + guildId + "/channels"),
@@ -19,14 +19,28 @@ async function overview(env) {
     db(env, "rota_tags?select=id,name&order=name.asc", "GET").catch(() => [])
   ]);
   const me = (roles || []).find((r) => r.tags && r.tags.bot_id === env.DISCORD_APPLICATION_ID);
+  // Cargo apagado no Discord ou de outro servidor (troca de DISCORD_GUILD_ID): o mapa dele não vale mais.
+  const roleIds = new Set((roles || []).map((r) => r.id));
+  const stale = (mapping || []).filter((m) => !roleIds.has(m.role_id)).map((m) => m.role_id).filter((id) => /^[0-9]{5,25}$/.test(id));
+  if (stale.length) {
+    await db(env, "rota_discord_roles?role_id=in.(" + stale.join(",") + ")", "DELETE", undefined, "return=minimal").catch(() => {});
+    mapping = mapping.filter((m) => roleIds.has(m.role_id));
+  }
+  const current = (settings && settings[0]) || {};
+  if (current.report_channel_id && !(channels || []).some((c) => c.id === current.report_channel_id)) {
+    await db(env, "rota_discord_settings?id=eq.1", "PATCH", { report_channel_id: "" }, "return=minimal").catch(() => {});
+    current.report_channel_id = "";
+  }
+  const commands = await ensureCommands(env).catch((error) => ({ registered: false, error: publicMessage(error) }));
   return {
     guild: { id: guild.id, name: guild.name },
+    commands,
     botRolePosition: me ? me.position : null,
     roles: (roles || []).filter((r) => r.name !== "@everyone" && !r.managed).sort((a, b) => b.position - a.position)
       .map((r) => ({ id: r.id, name: r.name, color: r.color ? "#" + r.color.toString(16).padStart(6, "0") : "", position: r.position, belowBot: me ? r.position < me.position : false })),
     channels: (channels || []).filter((c) => c.type === 0 || c.type === 5).sort((a, b) => a.position - b.position).map((c) => ({ id: c.id, name: c.name })),
     mapping: mapping || [],
-    settings: (settings && settings[0]) || {},
+    settings: current,
     linkedAccounts: (linked || []).length,
     ranks: RANKS,
     tags: tags || []

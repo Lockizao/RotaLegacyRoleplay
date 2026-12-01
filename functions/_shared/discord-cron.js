@@ -2,7 +2,7 @@
 // sincroniza o servidor do Discord e, no dia 1º (horário de Brasília), publica o relatório do mês anterior.
 import { json } from "./http.js";
 import { db } from "./police-access.js";
-import { discordConfigured, syncGuild } from "./discord.js";
+import { discordConfigured, ensureCommands, syncGuild } from "./discord.js";
 import { buildReport, postReport } from "./discord-bot.js";
 
 const encoder = new TextEncoder();
@@ -19,6 +19,7 @@ export async function handleDiscordCron(request, env) {
   if (!sameSecret(request.headers.get("x-rota-cron"), env.ROTA_CRON_SECRET)) return json(401, { error: "Não autorizado." });
   if (!discordConfigured(env)) return json(503, { error: "Discord não configurado." });
   const result = {};
+  try { const commands = await ensureCommands(env); if (commands.changed || !commands.registered) result.commands = commands; } catch (error) { result.commandsError = error.message; }
   try { result.sync = await syncGuild(env); } catch (error) { result.syncError = error.message; }
   try {
     const now = brasilia(new Date());

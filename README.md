@@ -44,7 +44,9 @@ A pasta `dist/` é gerada pelo build e não fica no repositório (está no `.git
    Para o **Discord** (login pelo Discord, patente/nome/ID vindos do servidor, bot `/apreensao` e `/relatorio` e relatório mensal), execute `supabase/discord.sql` depois do `identidade.sql` e configure:
    - Variáveis no Cloudflare Pages: `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_BOT_TOKEN` (segredo), `DISCORD_CLIENT_SECRET` (segredo), `DISCORD_GUILD_ID` (ID do servidor) e `ROTA_CRON_SECRET` (segredo, 32+ caracteres).
    - No portal do Discord (OAuth2 → Redirects): `https://SEU-SITE/api/discord/callback`. Em General Information → Interactions Endpoint URL: `https://SEU-SITE/api/discord/interactions`.
-   - Comandos do bot: registrados no servidor de `DISCORD_GUILD_ID` (`PUT /applications/{id}/guilds/{guild}/commands` com `apreensao` e `relatorio`).
+   - Comandos do bot: o site registra `/apreensao` e `/relatorio` sozinho no servidor de `DISCORD_GUILD_ID`, quando alguém abre a aba Discord ou na rotina de 10 minutos.
+   - Quem já tem conta no site não ganha outra: se o ID do apelido já é de uma conta (ou da ficha do efetivo de um integrante), a sincronização só aponta o conflito na aba Discord. A pessoa entra com ID e senha e clica em **Vincular Discord** no perfil; a partir daí, patente e nome seguem o servidor.
+   - Para trocar de servidor: mude `DISCORD_GUILD_ID` no Cloudflare e publique o site de novo (variáveis novas só valem a partir da próxima publicação). Ao abrir a aba Discord, o mapa de cargos e o canal do relatório do servidor antigo são descartados; monte o mapa dos cargos novos.
    - Agendamento: a pasta `worker-cron/` é um Worker com cron a cada 10 minutos (`npx wrangler deploy` dentro dela e `npx wrangler secret put ROTA_CRON_SECRET` com o mesmo valor do Pages).
    - O apelido no servidor deve seguir `[SIGLA] Nome [ID]`; os cargos são mapeados para patentes e tags em Administração → Discord. Como o Discord manda, só o comando deve poder gerenciar cargos e apelidos no servidor.
 
