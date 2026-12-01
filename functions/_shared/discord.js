@@ -28,6 +28,23 @@ export async function discordApi(env, path, init) {
   throw fail(502, "O Discord está limitando as chamadas. Tente de novo em alguns segundos.");
 }
 
+// Comandos de barra do bot, registrados no servidor de DISCORD_GUILD_ID.
+export const BOT_COMMANDS = [
+  { name: "apreensao", description: "Registrar uma apreensão no Portal ROTA", type: 1, dm_permission: false },
+  { name: "relatorio", description: "Relatório de apreensões do mês", type: 1, dm_permission: false,
+    options: [{ type: 3, name: "mes", description: "Mês no formato AAAA-MM (padrão: mês atual)", required: false, max_length: 7 }] }
+];
+
+// Registra os comandos se faltarem no servidor atual (ao trocar de servidor, isso acontece sozinho).
+export async function ensureCommands(env) {
+  if (!/^[0-9]{5,25}$/.test(String(env.DISCORD_APPLICATION_ID || ""))) return { registered: false, error: "Configure DISCORD_APPLICATION_ID na hospedagem." };
+  const path = "/applications/" + env.DISCORD_APPLICATION_ID + "/guilds/" + env.DISCORD_GUILD_ID + "/commands";
+  const names = new Set(((await discordApi(env, path)) || []).map((c) => c.name));
+  if (BOT_COMMANDS.every((c) => names.has(c.name))) return { registered: true, changed: false };
+  await discordApi(env, path, { method: "PUT", body: JSON.stringify(BOT_COMMANDS) });
+  return { registered: true, changed: true };
+}
+
 // "[CAP] Lock Silva [17319]" → { name: "Lock Silva", loginId: "17319", ok: true }
 export function parseNick(value) {
   const text = String(value || "").replace(/\s+/g, " ").trim();
@@ -119,6 +136,15 @@ async function createDiscordAccount(env, info) {
   return { ...row, roster_id: null, login_id: null, removed_at: null, discord_left_at: null };
 }
 
+// Conta do site (não removida) que já usa este ID: pelo ID de login ou pela ficha do efetivo com esse passaporte.
+function existingOwner(state, loginId) {
+  if (!loginId) return null;
+  const byLogin = state.accounts.find((a) => a.login_id === loginId && !a.removed_at);
+  if (byLogin) return byLogin;
+  const ficha = state.rosterByPassport[loginId];
+  return ficha ? state.accounts.find((a) => a.roster_id === ficha.id && !a.removed_at && a.role === "policial") || null : null;
+}
+
 // Aplica a um membro o que o Discord diz. Devolve o que mudou (ou por que não mudou).
 export async function syncMember(env, info, state, spend, options) {
   const opts = options || {};
@@ -134,6 +160,14 @@ export async function syncMember(env, info, state, spend, options) {
   }
   if (!account) {
     if (!info.rank && !opts.allowVisitor) return { skipped: "sem cargo de patente" };
+    // O ID do apelido já é de alguém do site: não cria outra conta. A pessoa entra com ID e senha
+    // e liga o Discord no perfil (prova que a conta é dela); trocar o apelido não dá acesso à conta de outro.
+    const owner = existingOwner(state, info.loginId);
+    if (owner) {
+      const conflict = owner.discord_id ? "ID " + info.loginId + " já é de outra conta"
+        : "ID " + info.loginId + " já tem conta no site: entre com ID e senha e use Vincular Discord no perfil";
+      return { skipped: "conta existente", conflict, name: label, loginId: info.loginId, linkable: !owner.discord_id };
+    }
     if (!spend(3)) return { pending: true };
     account = await createDiscordAccount(env, info);
     state.byDiscord[info.discordId] = account;
