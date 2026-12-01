@@ -6,6 +6,7 @@ import { redeemHandoff } from "./discord-auth.js";
 import { BLACKLIST_MESSAGE, activeBlacklist, assertNotLocked, cleanLoginId, editAccount, recordAttempt, removeMember, setOwnLoginId } from "./members.js";
 const MAX_BODY_BYTES = 16000;
 const SESSION_SECONDS = 8 * 60 * 60;
+const ONLINE_MS = 150 * 1000; // mesma janela de "online" da lista Equipe (team.js)
 const encoder = new TextEncoder();
 
 export function normalizeName(value) {
@@ -466,6 +467,12 @@ async function handleAdmin(request, env, input) {
   if (input.action === "heartbeat") {
     const member = await requireAccount(request, env);
     await db(env, "police_users?user_id=eq." + encodeURIComponent(member.user_id), "PATCH", { last_seen_at: new Date().toISOString() }, "return=minimal");
+    return { ok: true };
+  }
+  // Saiu do portal (botão Sair ou fechou a aba): deixa de aparecer como online na hora.
+  if (input.action === "presence-off") {
+    const member = await requireAccount(request, env);
+    await db(env, "police_users?user_id=eq." + encodeURIComponent(member.user_id), "PATCH", { last_seen_at: new Date(Date.now() - ONLINE_MS - 1000).toISOString() }, "return=minimal");
     return { ok: true };
   }
   if (input.action === "set-login-id") return setOwnLoginId(env, await requireAccount(request, env), input);

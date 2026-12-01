@@ -41,10 +41,18 @@
     }
   }
   // Revoga a sessão do policial no Supabase (o refresh_token deixa de valer) antes de limpar o navegador.
+  // Avisa o portal que a pessoa saiu: some da lista de online na hora (em vez de esperar 2 minutos).
+  function presenceOff(token) {
+    if (!token) return Promise.resolve();
+    return fetch("/api/police-access", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body: JSON.stringify({ action: "presence-off" }) }).catch(function () {});
+  }
   function signOut() {
     var officerToken = current && current.access_token && current.access_token !== "admin" ? current.access_token : "";
     if (officerToken && isConfigured()) {
-      fetch(url + "/auth/v1/logout?scope=local", { method: "POST", headers: apiHeaders(officerToken), keepalive: true }).catch(function () {});
+      // Primeiro a presença (precisa da sessão ainda válida), depois o fim da sessão no Supabase.
+      presenceOff(officerToken).then(function () {
+        return fetch(url + "/auth/v1/logout?scope=local", { method: "POST", headers: apiHeaders(officerToken), keepalive: true });
+      }).catch(function () {});
     }
     saveSession(null); adminToken = ""; profile = null; sessionStorage.removeItem(ADMIN_KEY);
     passwordPending = false; loginIdPending = false;
@@ -513,6 +521,7 @@
     setLoginId: setLoginId,
     myLoginId: myLoginId,
     heartbeat: heartbeat,
+    presenceOff: function () { return presenceOff(officerToken()); },
     uploadAvatar: uploadAvatar,
     removeAvatar: removeAvatar,
     discordAdmin: discordAdmin,
