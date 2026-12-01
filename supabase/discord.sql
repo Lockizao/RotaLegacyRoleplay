@@ -12,6 +12,8 @@ create table if not exists public.rota_discord_settings (
   updated_at timestamptz not null default now()
 );
 insert into public.rota_discord_settings (id) values (1) on conflict (id) do nothing;
+-- Canal onde o /apreensao funciona (vazio = qualquer canal). O /relatorio usa o canal do relatório (report_channel_id).
+alter table public.rota_discord_settings add column if not exists apreensao_channel_id text not null default '';
 
 -- Mapa: cada cargo do servidor corresponde a uma patente, uma tag ou "visitante".
 create table if not exists public.rota_discord_roles (

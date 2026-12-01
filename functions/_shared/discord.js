@@ -263,7 +263,14 @@ export async function syncGuild(env) {
     const info = resolveMember(member, mapping);
     inGuild.add(info.discordId);
     if (!info.rank && !info.tags.length && !state.byDiscord[info.discordId]) continue;
-    const outcome = await syncMember(env, info, state, spend, { managedTags: mapping.managedTags });
+    let outcome;
+    // Erro com uma pessoa (ex.: a rotina de 10 minutos criou a conta ao mesmo tempo) não para a rodada:
+    // ela aparece como conflito e é refeita na próxima sincronização.
+    try { outcome = await syncMember(env, info, state, spend, { managedTags: mapping.managedTags }); }
+    catch (error) {
+      console.error("[rota] sincronização de membro", info.discordId, error && (error.detail || error.message));
+      outcome = { skipped: "erro", conflict: "não foi possível sincronizar agora; tenta de novo na próxima rodada", name: info.nickOk ? info.name : "@" + info.username };
+    }
     if (outcome.pending) { report.pending = true; break; }
     if (outcome.skipped) report.skipped++;
     else if (outcome.changes && outcome.changes.length) { report.updated++; if (outcome.changes.includes("conta criada")) report.created++; }

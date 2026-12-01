@@ -40,6 +40,13 @@ async function actorFromDiscord(env, discordId) {
   const rank = ficha.rank;
   return { actor: { id: member.user_id, role: "policial", name: member.display_name || "", loginId: member.login_id || "", rank, level: rankLevel(rank), permissions: [...new Set(tags.flatMap((t) => t.permissions).concat(direct))] } };
 }
+// Cada comando só funciona no canal escolhido na aba Discord do site (sem canal escolhido, em qualquer um).
+async function wrongChannel(env, command, channelId) {
+  if (command !== "apreensao" && command !== "relatorio") return "";
+  const rows = await db(env, "rota_discord_settings?select=report_channel_id,apreensao_channel_id&id=eq.1", "GET").catch(() => []);
+  const settings = rows[0] || {}, required = command === "apreensao" ? settings.apreensao_channel_id : settings.report_channel_id;
+  return required && required !== channelId ? "O /" + command + " só funciona no canal <#" + required + ">." : "";
+}
 async function allowed(env, actor, area) { try { await checkArea(env, actor, area); return null; } catch (error) { return publicMessage(error); } }
 
 // ---------- /apreensao ----------
@@ -134,10 +141,14 @@ export async function handleInteractions(request, env) {
   if (interaction.guild_id !== env.DISCORD_GUILD_ID) return message("Este bot só funciona no servidor da ROTA.");
   const discordId = interaction.member && interaction.member.user && interaction.member.user.id;
   try {
+    const name = interaction.data && (interaction.data.name || interaction.data.custom_id || "");
+    if (interaction.type === 2) {
+      const wrong = await wrongChannel(env, name, interaction.channel_id);
+      if (wrong) return message(wrong);
+    }
     const who = await actorFromDiscord(env, discordId);
     if (who.error) return message(who.error);
     const actor = who.actor;
-    const name = interaction.data && (interaction.data.name || interaction.data.custom_id || "");
 
     if (interaction.type === 2 && name === "apreensao") {
       const denied = await allowed(env, actor, "prisoes.registrar");
