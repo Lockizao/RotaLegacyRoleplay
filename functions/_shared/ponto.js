@@ -3,7 +3,7 @@
 import { clean, fail, json, publicMessage } from "./http.js";
 import { requireStaff } from "./auth.js";
 import { db } from "./police-access.js";
-import { discordApi, discordConfigured, parseNick } from "./discord.js";
+import { discordApi, discordConfigured, loadMapping, parseNick } from "./discord.js";
 import { identitiesFor } from "./identity.js";
 
 const PAGE = 100, MAX_PAGES = 10, BACKFILL_DAYS = 8, READ_DAYS = 8, LOG_SIZE = 100;
@@ -147,7 +147,7 @@ export function computePonto(events, now, start) {
   for (const e of events) {
     const p = person(e.discord_id), t = new Date(e.happened_at).getTime();
     if (e.author_name) p.authorName = e.author_name;
-    if (e.action === "inicio") p.open = { start: t, paused: 0, pausedAt: null, voice: e.voice_channel_name || "" };
+    if (e.action === "inicio") p.open = { start: t, paused: 0, pausedAt: null, voice: e.voice_channel_name || "", voiceId: e.voice_channel_id || "" };
     else if (e.action === "pausa") { if (p.open && p.open.pausedAt === null) p.open.pausedAt = t; }
     else if (e.action === "retorno") { if (p.open && p.open.pausedAt !== null) { p.open.paused += t - p.open.pausedAt; p.open.pausedAt = null; } }
     else if (e.action === "fim") {
@@ -162,7 +162,7 @@ export function computePonto(events, now, start) {
     if (!p.open || now - p.open.start > STALE_MS) continue;
     const paused = p.open.pausedAt !== null;
     const seconds = Math.round(Math.max(0, (paused ? p.open.pausedAt : now) - p.open.start - p.open.paused) / 1000);
-    onDuty.push({ discordId: p.discordId, since: new Date(p.open.start).toISOString(), seconds, paused, voice: p.open.voice });
+    onDuty.push({ discordId: p.discordId, since: new Date(p.open.start).toISOString(), seconds, paused, voice: p.open.voice, voiceId: p.open.voiceId });
     if (p.open.start >= start) p.weekSeconds += seconds;
   }
   onDuty.sort((a, b) => b.seconds - a.seconds);
@@ -193,35 +193,61 @@ export async function pontoState(env) {
   const now = Date.now(), start = weekStart(now), since = new Date(Math.min(start, now - READ_DAYS * 86400000)).toISOString();
   const [settings, events] = await Promise.all([
     db(env, "rota_discord_settings?select=ponto_channel_id,ponto_last_run&id=eq.1", "GET").then((r) => r[0] || {}).catch(() => null),
-    db(env, "rota_ponto_events?select=message_id,discord_id,author_name,action,action_text,absence,duration_seconds,voice_channel_name,happened_at&happened_at=gte." + encodeURIComponent(since) + "&order=happened_at.asc,message_id.asc&limit=10000", "GET").catch(() => null)
+    db(env, "rota_ponto_events?select=message_id,discord_id,author_name,action,action_text,absence,duration_seconds,voice_channel_id,voice_channel_name,happened_at&happened_at=gte." + encodeURIComponent(since) + "&order=happened_at.asc,message_id.asc&limit=10000", "GET").catch(() => null)
   ]);
   if (!settings || !events) return null;
   return { now, start, settings, events, ...computePonto(events, now, start) };
 }
 
-// VTR ao vivo (a cada minuto): em que canal de voz cada integrante em serviço está agora.
-// Fica em rota_discord_settings.ponto_live; sem acesso aos canais de voz, o portal usa o canal do início do ponto.
+// Unidades ao vivo (a cada minuto): em que canal de voz cada integrante da ROTA está agora (VTR, ROCAM, Águia…).
+// O Discord só informa o canal de uma pessoa por vez; por isso cada rodada consulta quem está em serviço e mais
+// alguns integrantes, em rodízio (LIVE_BUDGET cabe no limite de 50 subrequisições por execução do Cloudflare grátis).
+// Fica em rota_discord_settings.ponto_live: { at, cursor, people: { discordId: { ch, at, nick } }, channels, error }.
+const LIVE_BUDGET = 28, LIVE_KEEP_MS = 5 * 60 * 1000;
 export async function refreshPontoLive(env, state) {
   const ps = state || await pontoState(env);
   if (!ps || !ps.settings.ponto_channel_id) return { skipped: "bate-ponto desligado" };
-  const live = { at: new Date().toISOString(), vtr: {}, error: "" };
-  for (const person of ps.onDuty.slice(0, 40)) {
+  const guild = "/guilds/" + env.DISCORD_GUILD_ID, nowMs = Date.now(), nowIso = new Date(nowMs).toISOString();
+  const [prevRows, members, mapping] = await Promise.all([
+    db(env, "rota_discord_settings?select=ponto_live&id=eq.1", "GET").catch(() => []),
+    discordApi(env, guild + "/members?limit=1000").catch(() => null),
+    loadMapping(env).catch(() => ({ byRole: {} }))
+  ]);
+  const prev = (prevRows && prevRows[0] && prevRows[0].ponto_live) || {};
+  // Integrantes da ROTA no servidor: quem tem algum cargo mapeado (patente ou tag) na aba Discord.
+  const nick = {}, rota = [];
+  for (const m of members || []) {
+    const id = m.user && String(m.user.id);
+    if (!id || m.user.bot || !(m.roles || []).some((r) => mapping.byRole[r] && mapping.byRole[r].kind !== "visitante")) continue;
+    rota.push(id); nick[id] = clean(plain(String(m.nick || m.user.global_name || m.user.username || "").normalize("NFKC")), 80);
+  }
+  const duty = ps.onDuty.map((x) => x.discordId), others = rota.filter((id) => !duty.includes(id));
+  const cursor = others.length ? Number(prev.cursor || 0) % others.length : 0;
+  const batch = duty.concat(others.slice(cursor), others.slice(0, cursor)).slice(0, LIVE_BUDGET);
+  const people = {};
+  for (const [id, p] of Object.entries(prev.people || {})) { // quem não entrou nesta rodada mantém o canal visto há pouco
+    if (!batch.includes(id) && p && p.at && nowMs - new Date(p.at).getTime() < LIVE_KEEP_MS && (rota.includes(id) || duty.includes(id))) people[id] = { ...p, nick: nick[id] || p.nick || "" };
+  }
+  let error = "";
+  for (const id of batch) {
     try {
-      const voice = await discordApi(env, "/guilds/" + env.DISCORD_GUILD_ID + "/voice-states/" + person.discordId);
-      if (voice && voice.channel_id) live.vtr[person.discordId] = String(voice.channel_id);
-    } catch (error) {
-      if (error.status === 404) continue; // não está em canal de voz
-      live.error = error.discordCode === 50001 || error.discordCode === 50013 ? "o bot não consegue ver os canais de voz" : publicMessage(error);
+      const voice = await discordApi(env, guild + "/voice-states/" + id);
+      people[id] = { ch: voice && voice.channel_id ? String(voice.channel_id) : "", at: nowIso, nick: nick[id] || "" };
+    } catch (failure) {
+      if (failure.status === 404) { people[id] = { ch: "", at: nowIso, nick: nick[id] || "" }; continue; } // fora dos canais de voz
+      error = failure.discordCode === 50001 || failure.discordCode === 50013 ? "o bot não consegue ver os canais de voz" : publicMessage(failure);
       break;
     }
   }
-  if (Object.keys(live.vtr).length) {
-    const channels = await discordApi(env, "/guilds/" + env.DISCORD_GUILD_ID + "/channels").catch(() => []);
-    const names = Object.fromEntries((channels || []).map((c) => [String(c.id), c.name]));
-    for (const id of Object.keys(live.vtr)) live.vtr[id] = clean(plain(names[live.vtr[id]] || ""), 100);
+  const channels = {};
+  for (const c of (await discordApi(env, guild + "/channels").catch(() => [])) || []) {
+    if (c.type === 2 || c.type === 4) channels[String(c.id)] = { name: clean(plain(c.name), 100), type: c.type, parent: c.parent_id ? String(c.parent_id) : "", pos: Number(c.position) || 0 };
   }
+  if (!members) error = error || "não foi possível ler os membros do servidor (Server Members Intent)";
+  const nextCursor = others.length ? (cursor + Math.max(0, LIVE_BUDGET - duty.length)) % others.length : 0;
+  const live = { at: nowIso, cursor: nextCursor, people, channels, error };
   await db(env, "rota_discord_settings?id=eq.1", "PATCH", { ponto_live: live }, "return=minimal");
-  return { vtr: Object.keys(live.vtr).length, error: live.error };
+  return { checked: batch.length, inVoice: Object.values(people).filter((p) => p.ch).length, rota: rota.length, error };
 }
 
 // GET /api/ponto: para os integrantes (e a administração).
