@@ -28,7 +28,7 @@ function channelList(channels) {
 // Configurações; colunas que dependem de um SQL ainda não rodado (canal do /apreensao, ponto.sql) ficam de fora.
 async function readSettings(env) {
   const base = "rota_discord_settings?id=eq.1&select=report_channel_id,last_sync_at,last_sync_result";
-  for (const extra of [",apreensao_channel_id,ponto_channel_id,ponto_last_run", ",apreensao_channel_id", ""]) {
+  for (const extra of [",apreensao_channel_id,ponto_channel_id,ponto_last_run,ponto_live", ",apreensao_channel_id,ponto_channel_id,ponto_last_run", ",apreensao_channel_id", ""]) {
     const rows = await db(env, base + extra, "GET").catch(() => null);
     if (rows) return rows[0] || {};
   }

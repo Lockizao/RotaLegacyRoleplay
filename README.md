@@ -57,6 +57,8 @@ A pasta `dist/` é gerada pelo build e não fica no repositório (está no `.git
    - O Worker de agendamento (`worker-cron/`) tem um segundo cron, a cada minuto, que chama `/api/discord/ponto`; publique de novo com `npx wrangler deploy` dentro da pasta.
    - As horas da semana contam de segunda-feira 00:00 (horário de Brasília) e usam o tempo informado pelo bot de ponto em cada fechamento. Um ponto aberto há mais de 24 horas sem fechamento não conta como em serviço.
 
+   O **ROTA AO VIVO** (página inicial, público) usa o bate-ponto, a presença e as prisões: quem está em patrulha com a VTR (o canal de voz), quantos integrantes estão online e o "Jornal da ROTA" com as 10 prisões mais recentes dos últimos 7 dias (só a foto do indivíduo, com uma manchete escolhida pelo tipo do caso). A rotina de 1 minuto grava o canal de voz atual de quem está em serviço em `rota_discord_settings.ponto_live` (coluna do `ponto.sql`); sem acesso aos canais de voz, vale o canal em que o ponto foi aberto. A resposta de `/api/ao-vivo` fica guardada por 30 segundos.
+
    Para que **ficha Inativa e conta removida percam o acesso também no banco**, execute `supabase/manutencao.sql` depois do `discord.sql`. Com a ficha do efetivo Inativa, a conta passa a ver só o portal público até o comando reativar a ficha.
 
    Para **Comunicados** e **Editais**, execute `supabase/public-content.sql`. A administração publica e remove os dois pelo **Painel policial** (botões "Publicar comunicado" e "Publicar edital"), sem precisar editar o código. As inscrições só são aceitas para editais publicados e dentro do período de inscrição.

@@ -4,7 +4,7 @@ import { json } from "./http.js";
 import { db } from "./police-access.js";
 import { discordConfigured, ensureCommands, syncGuild } from "./discord.js";
 import { buildReport, postReport } from "./discord-bot.js";
-import { ingestPonto } from "./ponto.js";
+import { ingestPonto, refreshPontoLive } from "./ponto.js";
 
 const encoder = new TextEncoder();
 function sameSecret(a, b) {
@@ -44,6 +44,9 @@ export async function handlePontoCron(request, env) {
   if (request.method !== "POST") return json(405, { error: "Método não permitido." });
   if (!sameSecret(request.headers.get("x-rota-cron"), env.ROTA_CRON_SECRET)) return json(401, { error: "Não autorizado." });
   if (!discordConfigured(env)) return json(503, { error: "Discord não configurado." });
-  try { return json(200, await ingestPonto(env)); }
-  catch (error) { return json(200, { error: error.message }); }
+  let result;
+  try { result = await ingestPonto(env); } catch (error) { result = { error: error.message }; }
+  // Depois dos logs: em que canal de voz (VTR) cada integrante em serviço está agora.
+  try { result.live = await refreshPontoLive(env); } catch (error) { result.liveError = error.message; }
+  return json(200, result);
 }

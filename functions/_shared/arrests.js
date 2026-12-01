@@ -52,6 +52,9 @@ export async function handleArrests(request, env) {
     return json(200, { ok: true });
   } catch (error) { const status = Number.isInteger(error.status) ? error.status : (/variáveis Supabase/.test(error.message || "") ? 503 : 500); return json(status, { error: publicMessage(error) }); }
 }
+// Endereço temporário (24 h) de uma foto do bucket privado das prisões (ROTA AO VIVO usa só a do indivíduo).
+export async function signedArrestPhotoUrl(env, path) { return signedPhotoUrl(env, path); }
+
 // Confere se é mesmo uma imagem JPG/PNG/WebP de até 3 MB e guarda no bucket das prisões (site e bot do Discord).
 export const MAX_ARREST_PHOTO_BYTES = MAX_PHOTO_BYTES;
 export async function storeArrestPhoto(env, bytes, mime) {
