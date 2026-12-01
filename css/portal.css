@@ -1376,3 +1376,14 @@ body:has(#nav.open) .team-tab{display:none}
 .arrest-photo-add input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .arrest-photo-add .icon{width:18px;height:18px}
 .arrest-photo-add.is-busy{opacity:.7;pointer-events:none}
+
+/* ---------- cartão da conta no menu lateral ---------- */
+/* O menu lateral não quebra linha nos botões; aqui o nome precisa quebrar para caber (nomes longos ou com letras estilizadas). */
+#nav .profile-card .profile-ident,.profile-card .profile-ident{white-space:normal;min-width:0}
+.profile-card .profile-ident .mid{display:flex;width:100%}
+
+/* ---------- confirmação digitada nas ações sérias ---------- */
+.typed-confirm{display:grid;gap:6px;margin-top:12px}
+.typed-confirm span{font-weight:600;color:var(--texto)}
+.typed-confirm b{color:var(--sirene-texto);font-weight:800}
+.typed-confirm input{font-weight:700;letter-spacing:.02em}
